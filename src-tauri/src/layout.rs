@@ -66,6 +66,10 @@ pub fn model_by_id(vendor_id: i64, device_id: i64) -> Option<&'static str> {
         (21, 0 | 1) => "IONIC 16",
         (21, 4) => "Classic",
         (21, 8) => "IONIC 24",
+        // DSPRO, named as their I/O module (and LV1) names them. A real showfile has an SG4000 as
+        // device 0; firmware files name 2 "sg4k" and 1/3 "sg1k".
+        (19, 0 | 2) => "SG4000",
+        (19, 1 | 3) => "SG1000",
         _ => return None,
     })
 }
@@ -105,11 +109,12 @@ fn model_layout(model: &str, dir: Dir) -> Option<Vec<Group>> {
         ("LV1CLASSIC" | "CLASSIC", Dir::In) => vec![mic(16), aes(1)],
         ("LV1CLASSIC" | "CLASSIC", Dir::Out) => vec![line(12), phones(1), aes(2)],
         // third-party stageboxes
+        // DSPRO StageGrid; LV1 names them "SG1000"/"SG4000" (the model names of their I/O module).
         // 1 stereo AES in and out (Waves' chart wrongly lists 2 stereo AES outs)
-        ("STAGEGRID1000", Dir::In) => vec![mic(8), aes(1)],
-        ("STAGEGRID1000", Dir::Out) => vec![line(4), phones(2), aes(1)],
-        ("STAGEGRID4000", Dir::In) => vec![mic(32), aes(4)],
-        ("STAGEGRID4000", Dir::Out) => vec![line(16), phones(2), aes(4)],
+        ("STAGEGRID1000" | "SG1000", Dir::In) => vec![mic(8), aes(1)],
+        ("STAGEGRID1000" | "SG1000", Dir::Out) => vec![line(4), phones(2), aes(1)],
+        ("STAGEGRID4000" | "SG4000", Dir::In) => vec![mic(32), aes(4)],
+        ("STAGEGRID4000" | "SG4000", Dir::Out) => vec![line(16), phones(2), aes(4)],
         ("STG1608", Dir::In) => vec![mic(16)],
         ("STG1608", Dir::Out) => vec![line(8), phones(1)],
         ("STG2412", Dir::In) => vec![mic(24)],
@@ -146,6 +151,8 @@ pub fn gain_range(model: &str) -> Option<GainRange> {
         // Waves Signature preamp, 1 dB steps. The data sheets say -3 to +60 dB, the control panel
         // section of the IONIC user guides 0 to +60 dB; 0 is the lower limit both agree on.
         "IONIC16" | "IONIC24" | "LV1CLASSIC" | "CLASSIC" => GainRange { min: 0.0, max: 60.0, step: 1.0 },
+        // StageGrid user guides: -4 to +60 dB; whole dB like the defaults of its I/O module (20)
+        "STAGEGRID1000" | "SG1000" | "STAGEGRID4000" | "SG4000" => GainRange { min: -4.0, max: 60.0, step: 1.0 },
         _ => return None,
     })
 }
@@ -235,6 +242,23 @@ mod tests {
         let ioc = ports("IOC", false, Dir::In, 34);
         assert_eq!((ioc[2].minor.as_str(), ioc[2].label.as_str()), ("Line", "1"));
         assert_eq!((ioc[26].minor.as_str(), ioc[26].label.as_str()), ("ADAT", "1"));
+
+        // DSPRO StageGrid: online devices are named "SG4000", offline ones are found by id
+        for model in ["SG4000", "DSPRO StageGrid 4000", model_by_id(19, 2).unwrap(), model_by_id(19, 0).unwrap()] {
+            let ins = ports(model, false, Dir::In, 40);
+            assert_eq!((ins[31].minor.as_str(), ins[31].label.as_str()), ("Mic/L", "32"));
+            assert_eq!((ins[39].minor.as_str(), ins[39].label.as_str()), ("AES", "4R"));
+            let outs = ports(model, false, Dir::Out, 28);
+            assert_eq!((outs[15].minor.as_str(), outs[16].minor.as_str()), ("Line", "Phones"));
+            assert_eq!((outs[20].minor.as_str(), outs[20].label.as_str()), ("AES", "1L"));
+            assert_eq!(gain_range(model).map(|g| g.min), Some(-4.0));
+        }
+        for id in [1, 3] {
+            let sg1k = model_by_id(19, id).unwrap();
+            assert_eq!(ports(sg1k, false, Dir::In, 10)[8].minor, "AES");
+            let outs = ports(sg1k, false, Dir::Out, 10);
+            assert_eq!((outs[4].minor.as_str(), outs[8].minor.as_str(), outs[9].label.as_str()), ("Phones", "AES", "R"));
+        }
 
         let madi = ports("MGB", false, Dir::In, 64);
         assert_eq!((madi.len(), madi[63].minor.as_str()), (64, "MADI"));
