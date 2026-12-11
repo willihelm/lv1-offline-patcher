@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/willihelm/lv1-offline-patcher/compare/v0.4.0...v0.4.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* recognize DSPRO StageGrid 1000/4000 and their preamps ([#5](https://github.com/willihelm/lv1-offline-patcher/issues/5)) ([1d889b2](https://github.com/willihelm/lv1-offline-patcher/commit/1d889b2dc7470938d80ac1a38b944be6a2b5a726))
+
 ## [0.4.0](https://github.com/willihelm/lv1-offline-patcher/compare/v0.3.0...v0.4.0) (2026-11-04)
 
 
