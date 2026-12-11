@@ -366,6 +366,9 @@ const PANELS: Record<string, Panel> = {
   D,
   STAGEGRID1000,
   STAGEGRID4000,
+  // LV1's names for them (and model_by_id in layout.rs)
+  SG1000: STAGEGRID1000,
+  SG4000: STAGEGRID4000,
 };
 
 export const panelFor = (model: string): Panel | undefined => PANELS[modelKey(model)];
