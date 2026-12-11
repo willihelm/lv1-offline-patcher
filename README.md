@@ -101,6 +101,8 @@ the GitHub release with the changelog as notes, and builds the macOS and Windows
 (`.github/workflows/release.yml`). Those builds also carry the signed update bundles and the
 `latest.json` the in-app updater reads; signing them needs the repository secret
 `TAURI_SIGNING_PRIVATE_KEY`, the private half of `plugins.updater.pubkey` in `tauri.conf.json`.
+The release stays a draft until both builds are in, so the updater never sees a release whose
+`latest.json` is missing or lacks a platform; if a build fails, it stays a draft.
 
 `npm run dev` also runs the UI in a plain browser with a mock backend. It loads
 `public/demo.json`, which you generate from the test session with

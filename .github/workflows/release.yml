@@ -7,7 +7,9 @@ on:
 
 jobs:
   # Keeps a release PR open that bumps the version and updates CHANGELOG.md.
-  # Merging it tags the commit and creates the GitHub release.
+  # Merging it tags the commit and creates the GitHub release as a draft (release-please-config.json):
+  # the app's updater reads releases/latest, so the release is published only once latest.json is
+  # complete (job "publish"). A published release without it fails every update check meanwhile.
   release-please:
     runs-on: ubuntu-latest
     permissions:
@@ -60,10 +62,12 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           tagName: ${{ needs.release-please.outputs.tag_name }}
+          releaseDraft: true
           args: ${{ matrix.args }} --config src-tauri/tauri.release.conf.json
 
-  # The update dialog shows the notes from latest.json: put the release's changelog there.
-  updater-notes:
+  # The update dialog shows the notes from latest.json: put the release's changelog there, then publish
+  # the release, which makes it the one the app's updater sees. Skipped if a build failed: the draft stays.
+  publish:
     needs: [release-please, build]
     runs-on: ubuntu-latest
     permissions:
@@ -79,3 +83,4 @@ jobs:
           mv notes.json latest.json
           cat latest.json
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber latest.json
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
