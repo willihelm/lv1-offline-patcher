@@ -15,7 +15,7 @@ import {
   type Strip,
 } from "./types";
 
-export type PatchView = "input" | "output" | "d2d" | "list" | "stagebox";
+export type PatchView = "input" | "output" | "d2d" | "list" | "stagebox" | "plugins";
 export type OutputTab = "direct" | "busses";
 
 export interface DataRow {

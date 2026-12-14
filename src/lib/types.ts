@@ -74,6 +74,24 @@ export interface PatchOp {
   src: Src | null;
 }
 
+/** a plugin in an insert slot of a channel or bus */
+export interface Plugin {
+  id: number;
+  cluster: number;
+  index: number;
+  /** 0-based insert slot */
+  slot: number;
+  name: string;
+  /** 4-character plugin code */
+  code: string;
+  /** bypassed in the live state */
+  bypass: boolean;
+  /** switched off (LV1 shows it in italics) */
+  disabled: boolean;
+  /** excluded from the plugin delay compensation */
+  ignoreLatency: boolean;
+}
+
 export interface ShowState {
   path: string;
   snapshot: string;
@@ -81,6 +99,11 @@ export interface ShowState {
   inputs: Strip[];
   sources: Strip[];
   routes: Route[];
+  plugins: Plugin[];
+  /** global plugin delay compensation, null if the file doesn't store it */
+  delayComp: boolean | null;
+  /** whether the file can store "ignore latency" per plugin */
+  canIgnoreLatency: boolean;
   dirty: boolean;
   canUndo: boolean;
   canRedo: boolean;

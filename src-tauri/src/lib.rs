@@ -209,6 +209,15 @@ fn set_preamp(
     })
 }
 
+/// Exclude plugins from (`ignore: true`) or include them in the plugin delay compensation.
+#[tauri::command]
+fn set_ignore_latency(state: State<AppState>, id: u64, plugs: Vec<i64>, ignore: bool) -> CmdResult<serde_json::Value> {
+    with_show(&state, id, |s| {
+        s.set_ignore_latency(&plugs, ignore)?;
+        view(s)
+    })
+}
+
 /// Write an exported text file (e.g. the patch list of a device), chosen in a save dialog.
 #[tauri::command]
 fn export_text(path: String, contents: String) -> CmdResult<()> {
@@ -444,6 +453,7 @@ pub fn run() {
             set_device_name,
             set_driver_channels,
             set_preamp,
+            set_ignore_latency,
             save,
             export_text,
             modified_times,

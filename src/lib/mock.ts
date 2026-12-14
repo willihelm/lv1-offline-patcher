@@ -127,6 +127,10 @@ function run<T>(cmd: string, args: Record<string, any>): T {
       if (args.phantom != null) p.phantom = args.phantom;
       break;
     }
+    case "set_ignore_latency": {
+      for (const p of show!.plugins ?? []) if (args.plugs.includes(p.id)) p.ignoreLatency = args.ignore;
+      break;
+    }
     case "save":
       undoStack = [];
       redoStack = [];

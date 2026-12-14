@@ -1,6 +1,6 @@
 # LV1 Offline Patcher
 
-![LV1 Offline Patcher: Input patch of an IOX with preamp gain and 48V](docs/screenshot.png)
+![LV1 Offline Patcher: Input patch of an IONIC 24 with preamp gain and 48V](docs/screenshot.png)
 
 Desktop app for macOS and Windows (Tauri 2 / Rust + Svelte 5) for editing the patch of a Waves LV1 showfile (`.emo`)
 without the I/O hardware being online.
@@ -31,8 +31,13 @@ The views follow LV1's Patch page:
 - **Device to Device**: device inputs → device outputs
 - **List**: everything patched on one device, exportable as CSV
 - **Stage Box**: the device's connectors labeled with what is patched to them, printable for the stage crew
+- **Plugin Delay**: the insert rack of each mixer layer, showing for every plugin whether its latency is
+  compensated. Click a plugin to switch it, a channel name to switch all its plugins, or **Reset All…**
+  to turn the compensation back on everywhere (LV1's default)
 
 ![Stage Box view of an IONIC 24](docs/stagebox.png)
+
+![Plugin Delay view: latency compensation per plugin on the FX returns](docs/plugin-delay.png)
 
 The device menu (toolbar button or right-click on a device) has the workflow tools:
 
@@ -53,7 +58,8 @@ you save.
 The `.emo` file is an SQLite database. The app reads devices, channel names, colors and output
 sources from the live mixer state (snapshot `-1`, "Active"). It changes only these things: the
 `routes` table, plus in the live state the output source (INP/PRE/PST/PSP,
-`PARAM_OUTPUT_DIRECT_SOURCE`), the driver channel count of DAWs, and the preamp settings. Stored
+`PARAM_OUTPUT_DIRECT_SOURCE`), the driver channel count of DAWs, the preamp settings, and the
+`ignore_latency` flag of plugins in the `plug` table (it is not stored per snapshot). Stored
 snapshots are not touched. Preamps (`control_gain_map`, `line_in_phantom_map`) live in a YAML
 "IOM chunk" per device and snapshot (`iom_chunks` / `snapshot_iom`). The live state gets a new
 chunk; snapshots that shared the old one keep it. **Note:** recalling a snapshot whose scope

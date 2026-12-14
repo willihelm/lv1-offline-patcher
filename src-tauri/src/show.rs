@@ -2,7 +2,8 @@
 //!
 //! Modified are the `routes` table, the direct-out source (tap point) and the names of the
 //! channels and busses in the live mixer state, the device names and the preamp settings
-//! (gain, 48V) of the I/O devices in the live state. Edits are kept in memory (with undo/redo) and written back in one transaction on
+//! (gain, 48V) of the I/O devices in the live state and the "ignore latency" flag of the
+//! plugins (table `plug`, not part of snapshots). Edits are kept in memory (with undo/redo) and written back in one transaction on
 //! save, after a backup of the file was made.
 
 use std::collections::{HashMap, HashSet};
@@ -137,6 +138,28 @@ impl Strip {
     }
 }
 
+/// A plugin in an insert slot of a channel or bus.
+#[derive(Serialize, Clone, PartialEq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Plugin {
+    /// plug.id
+    pub id: i64,
+    /// the strip it is inserted on
+    pub cluster: i64,
+    pub index: i64,
+    /// 0-based insert slot
+    pub slot: i64,
+    pub name: String,
+    /// 4-character plugin code
+    pub code: String,
+    /// bypassed in the live state
+    pub bypass: bool,
+    /// plug.disabled: the plugin is switched off (LV1 shows it in italics)
+    pub disabled: bool,
+    /// excluded from the plugin delay compensation (plug.ignore_latency)
+    pub ignore_latency: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Src {
     pub cluster: i64,
@@ -178,6 +201,11 @@ pub struct ShowView<'a> {
     pub inputs: Vec<Strip>,
     pub sources: Vec<Strip>,
     pub routes: &'a [Route],
+    pub plugins: Vec<Plugin>,
+    /// global plugin delay compensation (mixer_settings.use_plgs_delay_comp), `None` if not stored
+    pub delay_comp: Option<bool>,
+    /// whether the file can store the "ignore latency" flag of a plugin
+    pub can_ignore_latency: bool,
     pub dirty: bool,
     pub can_undo: bool,
     pub can_redo: bool,
@@ -198,6 +226,8 @@ struct Edits {
     names: HashMap<(i64, i64), String>,
     /// name per device idx, only where changed
     device_names: HashMap<i64, String>,
+    /// "ignore latency" per plug id, only where changed
+    ignore_latency: HashMap<i64, bool>,
 }
 
 pub struct Show {
@@ -210,6 +240,9 @@ pub struct Show {
     devices: Vec<Device>,
     inputs: Vec<Strip>,
     sources: Vec<Strip>,
+    plugins: Vec<Plugin>,
+    delay_comp: Option<bool>,
+    can_ignore_latency: bool,
     edits: Edits,
     original_ids: HashSet<i64>,
     undo: Vec<Edits>,
@@ -249,6 +282,16 @@ impl Show {
         }
         let strips = load_strips(&db, state_snapshot).map_err(err)?;
         let routes = load_routes(&db).map_err(err)?;
+        let can_ignore_latency = has_column(&db, "plug", "ignore_latency").map_err(err)?;
+        let plugins = load_plugins(&db, state_snapshot, can_ignore_latency).map_err(err)?;
+        let delay_comp = if has_column(&db, "mixer_settings", "use_plgs_delay_comp").map_err(err)? {
+            db.query_row("SELECT use_plgs_delay_comp FROM mixer_settings LIMIT 1", [], |r| r.get::<_, i64>(0))
+                .optional()
+                .map_err(err)?
+                .map(|v| v != 0)
+        } else {
+            None
+        };
         // closing can fold a leftover -wal into the file, so the stamp is taken afterwards
         drop(db);
 
@@ -273,6 +316,9 @@ impl Show {
             devices,
             inputs,
             sources,
+            plugins,
+            delay_comp,
+            can_ignore_latency,
             original_ids: routes.iter().filter_map(|r| r.id).collect(),
             edits: Edits {
                 routes,
@@ -281,6 +327,7 @@ impl Show {
                 preamps: HashMap::new(),
                 names: HashMap::new(),
                 device_names: HashMap::new(),
+                ignore_latency: HashMap::new(),
             },
             undo: Vec::new(),
             redo: Vec::new(),
@@ -304,6 +351,9 @@ impl Show {
             inputs,
             sources,
             routes: &self.edits.routes,
+            plugins: self.plugins.iter().map(|p| self.plugin(p)).collect(),
+            delay_comp: self.delay_comp,
+            can_ignore_latency: self.can_ignore_latency,
             dirty: self.dirty(),
             can_undo: !self.undo.is_empty(),
             can_redo: !self.redo.is_empty(),
@@ -352,6 +402,20 @@ impl Show {
         })
     }
 
+    /// The plugin with the edited "ignore latency" flag applied.
+    fn plugin(&self, p: &Plugin) -> Plugin {
+        let ignore_latency = self.edits.ignore_latency.get(&p.id).copied().unwrap_or(p.ignore_latency);
+        Plugin { ignore_latency, ..p.clone() }
+    }
+
+    /// Plugins whose "ignore latency" flag differs from the file, with the edited flag.
+    fn changed_latency(&self) -> impl Iterator<Item = (&Plugin, bool)> {
+        self.plugins.iter().filter_map(|p| {
+            let ignore = *self.edits.ignore_latency.get(&p.id)?;
+            (ignore != p.ignore_latency).then_some((p, ignore))
+        })
+    }
+
     fn name<'a>(&'a self, s: &'a Strip) -> &'a str {
         self.edits.names.get(&(s.cluster, s.index)).unwrap_or(&s.name)
     }
@@ -387,6 +451,7 @@ impl Show {
             || self.changed_preamps().next().is_some()
             || self.changed_names().next().is_some()
             || self.changed_device_names().next().is_some()
+            || self.changed_latency().next().is_some()
     }
 
     fn checkpoint(&mut self) {
@@ -422,6 +487,30 @@ impl Show {
         if self.edits.taps.get(&(cluster, index)) != Some(&tap) {
             self.checkpoint();
             self.edits.taps.insert((cluster, index), tap);
+        }
+        Ok(())
+    }
+
+    /// Include plugins in (`ignore: false`) or exclude them from the plugin delay compensation,
+    /// as one undo step.
+    pub fn set_ignore_latency(&mut self, plugs: &[i64], ignore: bool) -> Result<()> {
+        if !self.can_ignore_latency {
+            return Err("This showfile has no latency setting per plugin (older LV1 version)".into());
+        }
+        let mut changed = Vec::new();
+        for id in plugs {
+            let Some(p) = self.plugins.iter().find(|p| p.id == *id) else {
+                return Err(format!("Unknown plugin {id}"));
+            };
+            if self.plugin(p).ignore_latency != ignore {
+                changed.push(*id);
+            }
+        }
+        if !changed.is_empty() {
+            self.checkpoint();
+            for id in changed {
+                self.edits.ignore_latency.insert(id, ignore);
+            }
         }
         Ok(())
     }
@@ -594,6 +683,9 @@ impl Show {
             if n == 0 {
                 tx.execute("UPDATE object SET name = ?1 WHERE id = ?2", params![name, strip.obj_id]).map_err(err)?;
             }
+        }
+        for (plugin, ignore) in self.changed_latency() {
+            tx.execute("UPDATE plug SET ignore_latency = ?1 WHERE id = ?2", params![ignore as i64, plugin.id]).map_err(err)?;
         }
         for (dev, name) in self.changed_device_names() {
             let n = tx
@@ -859,6 +951,47 @@ fn load_strips(db: &Connection, snapshot: Option<i64>) -> rusqlite::Result<Vec<S
                 mono_to_stereo: r.get(7)?,
                 stored_tap: tap.map(|t| t as i64),
                 default_tap: default_taps.get(&cluster).copied().unwrap_or(TAP_PST),
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+fn has_column(db: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)", params![table, column], |r| r.get(0))
+}
+
+/// The plugins in the insert slots of all mixer objects, with their bypass in `snapshot`.
+fn load_plugins(db: &Connection, snapshot: Option<i64>, has_ignore_latency: bool) -> rusqlite::Result<Vec<Plugin>> {
+    let ignore = if has_ignore_latency { "p.ignore_latency" } else { "0" };
+    let mut stmt = db.prepare(&format!(
+        "SELECT p.id, o.obj_type, o.obj_index, p.slot, p.plugin_name, p.plugin_4cc, p.disabled, {ignore},
+                (SELECT sp.bypass FROM snapshot_plugin sp WHERE sp.plug_id = p.id AND sp.snapshot_id = ?1
+                  ORDER BY sp.setup_type_id LIMIT 1)
+         FROM plug p JOIN object o ON o.id = p.chainer_id
+         ORDER BY o.obj_type, o.obj_index, p.slot"
+    ))?;
+    let rows = stmt
+        .query_map([snapshot.unwrap_or(ACTIVE_SNAPSHOT)], |r| {
+            // booleans are stored as 0/1, in some files maybe as 'TRUE'/'FALSE'
+            let flag = |i: usize| -> rusqlite::Result<bool> {
+                Ok(match r.get::<_, rusqlite::types::Value>(i)? {
+                    rusqlite::types::Value::Integer(v) => v != 0,
+                    rusqlite::types::Value::Real(v) => v != 0.0,
+                    rusqlite::types::Value::Text(t) => t.eq_ignore_ascii_case("true") || t == "1",
+                    _ => false,
+                })
+            };
+            Ok(Plugin {
+                id: r.get(0)?,
+                cluster: r.get(1)?,
+                index: r.get(2)?,
+                slot: r.get(3)?,
+                name: r.get(4)?,
+                code: r.get(5)?,
+                disabled: flag(6)?,
+                ignore_latency: flag(7)?,
+                bypass: flag(8)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1149,17 +1282,51 @@ mod tests {
     }
 
     #[test]
+    fn plugins() {
+        let path = sample();
+        let mut show = Show::open(&path).unwrap();
+        let v = show.view();
+        assert_eq!(v.delay_comp, Some(true));
+        assert!(v.can_ignore_latency);
+        let kick: Vec<_> = v.plugins.iter().filter(|p| p.cluster == INPUT && p.index == 0).collect();
+        let names: Vec<_> = kick.iter().map(|p| (p.slot, p.name.as_str(), p.ignore_latency)).collect();
+        assert_eq!(names, [(0, "EMO-F2", false), (1, "EMO-D5", false), (2, "EMO-Q4", false)]);
+        let (f2, d5) = (kick[0].id, kick[1].id);
+
+        assert!(show.set_ignore_latency(&[-5], true).is_err());
+        show.set_ignore_latency(&[f2], false).unwrap();
+        assert!(!show.dirty() && show.undo.is_empty());
+        show.set_ignore_latency(&[f2, d5], true).unwrap();
+        assert!(show.dirty());
+        show.undo();
+        assert!(!show.dirty());
+        show.redo();
+        show.set_ignore_latency(&[d5], false).unwrap();
+
+        show.save(&path, false).unwrap();
+        let reread = Show::open(&path).unwrap();
+        assert!(!reread.dirty());
+        let flag = |id: i64| reread.view().plugins.iter().find(|p| p.id == id).unwrap().ignore_latency;
+        assert_eq!((flag(f2), flag(d5)), (true, false));
+        assert_eq!(reread.view().plugins.iter().filter(|p| p.ignore_latency).count(), 1);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn name_key() {
         assert_eq!(device_name_key(123776663553, 0), "00:1c:d1:aa:00:01#0");
         assert_eq!(device_name_key(2199023255553, 1), "02:00:00:00:00:01#1");
     }
 
-    /// Writes the UI state of the test session to public/demo.json for the browser mock:
-    /// `cargo test dump_demo -- --ignored`
+    /// Writes the UI state of the test session (or of the showfile in `LV1_DEMO_SHOW`, read
+    /// from a copy) to public/demo.json for the browser mock: `cargo test dump_demo -- --ignored`
     #[test]
     #[ignore]
     fn dump_demo() {
         let path = sample();
+        if let Ok(src) = std::env::var("LV1_DEMO_SHOW") {
+            fs::copy(src, &path).unwrap();
+        }
         let show = Show::open(&path).unwrap();
         let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../public/demo.json");
         fs::create_dir_all(out.parent().unwrap()).unwrap();
