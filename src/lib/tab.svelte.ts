@@ -15,6 +15,10 @@ export class Tab {
   outputTab = $state<OutputTab>("direct");
   listPart = $state<"all" | "inputs" | "outputs">("all");
   boxFace = $state<BoxFace>("both");
+  /** cluster shown in the plugin rack (see RACK_GROUPS) */
+  rackGroup = $state("inputs");
+  /** the plugin rack leaves out strips without plugins */
+  rackUsedOnly = $state(true);
   devIdx = $state(-1);
   srcDevIdx = $state(-1);
   selected = $state(new Set<number>());

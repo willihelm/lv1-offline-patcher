@@ -33,6 +33,9 @@ export const setDriverChannels = (id: number, idx: number, count: number) =>
   call<ShowState>("set_driver_channels", { id, idx, count });
 export const setPreamp = (id: number, idx: number, channel: number, gain: number | null, phantom: boolean | null) =>
   call<ShowState>("set_preamp", { id, idx, channel, gain, phantom });
+/** exclude plugins from (`ignore`) or include them in the plugin delay compensation */
+export const setIgnoreLatency = (id: number, plugs: number[], ignore: boolean) =>
+  call<ShowState>("set_ignore_latency", { id, plugs, ignore });
 export const save = (id: number, path: string | null, force: boolean) =>
   call<{ show: ShowState; backup: string | null }>("save", { id, path, force });
 export const exportText = (path: string, contents: string) => call<void>("export_text", { path, contents });

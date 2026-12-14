@@ -11,6 +11,8 @@
   import PatchGrid from "./lib/PatchGrid.svelte";
   import PatchList from "./lib/PatchList.svelte";
   import StageBox from "./lib/StageBox.svelte";
+  import PluginRack from "./lib/PluginRack.svelte";
+  import { ignoredIn, rackColumns, rackGroups, rackPlugins } from "./lib/rack";
   import { panelFor } from "./lib/panels";
   import CopyDialog from "./lib/CopyDialog.svelte";
   import UpdateDialog from "./lib/UpdateDialog.svelte";
@@ -29,7 +31,7 @@
     type PatchView,
   } from "./lib/grid";
   import { Tab } from "./lib/tab.svelte";
-  import { CLUSTER, DRIVER_CHANNELS, type Device, type PatchOp, type ShowState } from "./lib/types";
+  import { CLUSTER, DRIVER_CHANNELS, type Device, type PatchOp, type Plugin, type ShowState, type Strip } from "./lib/types";
 
   let tabs = $state<Tab[]>([new Tab()]);
   let activeKey = $state(tabs[0].key);
@@ -57,6 +59,7 @@
     ["d2d", "Device to\nDevice"],
     ["list", "List"],
     ["stagebox", "Stage\nBox"],
+    ["plugins", "Plugin\nDelay"],
   ];
   // views that show inputs and outputs of the device together
   const ioView = (v: PatchView) => v === "list" || v === "stagebox";
@@ -75,11 +78,46 @@
   const srcDevice = $derived(rowDevices.find((d) => d.idx === tab.srcDevIdx) ?? rowDevices[0]);
 
   const grid = $derived.by(() => {
-    if (!show || !device || ioView(tab.view)) return null;
+    if (!show || !device || ioView(tab.view) || tab.view === "plugins") return null;
     if (tab.view === "input") return inputGrid(show, device, tab.section);
     if (tab.view === "output") return outputGrid(show, device, tab.outputTab);
     return srcDevice ? deviceGrid(show, srcDevice, device) : null;
   });
+
+  // plugin rack: the layer of the tab, or the first one the show has
+  const groups = $derived(show ? rackGroups(show) : []);
+  const rackGroup = $derived(groups.find((g) => g.key === tab.rackGroup) ?? groups[0]);
+  const columns = $derived(show && rackGroup && tab.view === "plugins" ? rackColumns(show, rackGroup, tab.rackUsedOnly) : []);
+  const visiblePlugins = $derived(show ? rackPlugins(show) : []);
+  const ignoredCount = $derived(visiblePlugins.filter((p) => p.ignoreLatency).length);
+
+  /** include every plugin in the delay compensation again, LV1's default */
+  async function resetLatency() {
+    const t = tab;
+    const ignored = t.show?.plugins.filter((p) => p.ignoreLatency) ?? [];
+    if (t.id === null || !ignored.length) return;
+    const n = ignored.length;
+    const text = `Turn the delay compensation back on for ${n} plugin${n > 1 ? "s" : ""}? This is LV1's default. You can undo it.`;
+    const ok = isTauri()
+      ? await ask(text, { title: "Reset Delay Compensation", kind: "warning", okLabel: "Reset All" })
+      : window.confirm(text);
+    if (!ok) return;
+    run(t, async () => {
+      const s = await api.setIgnoreLatency(t.id!, ignored.map((p) => p.id), false);
+      t.message = `Delay compensation on for all plugins (${n} changed)`;
+      return s;
+    });
+  }
+
+  function setIgnoreLatency(plugins: Plugin[], ignore: boolean, strip: Strip) {
+    const t = tab;
+    const what = plugins.length === 1 ? plugins[0].name : `${plugins.length} plugins`;
+    run(t, async () => {
+      const s = await api.setIgnoreLatency(t.id!, plugins.map((p) => p.id), ignore);
+      t.message = `${strip.name}: ${what} ${ignore ? "excluded from" : "included in"} the delay compensation`;
+      return s;
+    });
+  }
 
   const patchList = $derived(show && device && ioView(tab.view) ? devicePatchList(show, device) : null);
 
@@ -725,7 +763,7 @@
       </div>
       <button onclick={() => runShow(api.undo)} disabled={!show.canUndo || busy} title="Undo ({keys.undo})">Undo</button>
       <button onclick={() => runShow(api.redo)} disabled={!show.canRedo || busy} title="Redo ({keys.redo})">Redo</button>
-      {#if device}
+      {#if device && tab.view !== "plugins"}
         <button
           class="devmenu"
           disabled={busy}
@@ -765,55 +803,96 @@
           {/each}
         </div>
       </div>
-      <div class="panel devices">
-        <div class="devrow">
-          {#each colDevices as d (d.idx)}
-            <div class="device" class:daw={d.isDaw} class:active={d.idx === device?.idx}>
-              {#if renaming === d.idx}
-                <input
-                  class="dname"
-                  value={d.name}
-                  maxlength="64"
-                  use:focusSelect
-                  onkeydown={(e) => {
-                    if (e.key === "Enter") commitDeviceName(d, e.currentTarget);
-                    else if (e.key === "Escape") renaming = null;
-                  }}
-                  onblur={(e) => commitDeviceName(d, e.currentTarget)}
-                />
-              {/if}
-              <button
-                class="dsel"
-                title={`${d.name}\nDouble-click to rename, right-click for device functions\n(DO = Direct Out, D2D = Device to Device)`}
-                onclick={() => (tab.devIdx = d.idx)}
-                ondblclick={() => (renaming = d.idx)}
-                oncontextmenu={(e) => deviceMenu(e, d)}
-              >
-                {#if renaming !== d.idx}<div class="dhead">{deviceNo(d)} {d.name}</div>{/if}
-                <div class="dbody">
-                  <span class="kind">{d.isDaw ? "DAW" : d.kind}</span>
-                  {#if d.isDaw}
-                    <span class="io">{d.ins === d.outs ? `${d.ins} ch` : `${d.ins} in / ${d.outs} out`}</span>
-                  {:else}
-                    <span class="io">
-                      {ioView(tab.view)
-                        ? `${d.inPorts.length} in / ${d.outPorts.length} out`
-                        : tab.view === "input"
-                          ? d.inPorts.length + " in"
-                          : d.outPorts.length + " out"}
-                    </span>
-                  {/if}
-                </div>
-              </button>
-            </div>
-          {/each}
+      {#if tab.view === "plugins"}
+        <div class="panel compinfo">
+          <div class="compstate" class:off={show.delayComp === false}>
+            <span>Plugin Delay Compensation</span>
+            <strong>{show.delayComp == null ? "unknown" : show.delayComp ? "On" : "Off"}</strong>
+          </div>
+          <p>
+            {#if show.delayComp === false}
+              Switched off for the whole show in LV1's Setup, so the setting per plugin has no effect.
+            {:else}
+              Click a plugin to switch its latency compensation, or a strip name for all its plugins.
+            {/if}
+            {#if !show.canIgnoreLatency}<br />This showfile has no setting per plugin (older LV1 version).{/if}
+          </p>
+          <div class="compcount">
+            <strong>{ignoredCount}</strong>
+            <span>of {visiblePlugins.length} plugins<br />not compensated</span>
+          </div>
+          <button
+            onclick={resetLatency}
+            disabled={busy || !show.canIgnoreLatency || !show.plugins.some((p) => p.ignoreLatency)}
+            title="Turn the delay compensation on for every plugin (LV1's default)"
+          >
+            Reset All…
+          </button>
         </div>
-      </div>
+      {:else}
+        <div class="panel devices">
+          <div class="devrow">
+            {#each colDevices as d (d.idx)}
+              <div class="device" class:daw={d.isDaw} class:active={d.idx === device?.idx}>
+                {#if renaming === d.idx}
+                  <input
+                    class="dname"
+                    value={d.name}
+                    maxlength="64"
+                    use:focusSelect
+                    onkeydown={(e) => {
+                      if (e.key === "Enter") commitDeviceName(d, e.currentTarget);
+                      else if (e.key === "Escape") renaming = null;
+                    }}
+                    onblur={(e) => commitDeviceName(d, e.currentTarget)}
+                  />
+                {/if}
+                <button
+                  class="dsel"
+                  title={`${d.name}\nDouble-click to rename, right-click for device functions\n(DO = Direct Out, D2D = Device to Device)`}
+                  onclick={() => (tab.devIdx = d.idx)}
+                  ondblclick={() => (renaming = d.idx)}
+                  oncontextmenu={(e) => deviceMenu(e, d)}
+                >
+                  {#if renaming !== d.idx}<div class="dhead">{deviceNo(d)} {d.name}</div>{/if}
+                  <div class="dbody">
+                    <span class="kind">{d.isDaw ? "DAW" : d.kind}</span>
+                    {#if d.isDaw}
+                      <span class="io">{d.ins === d.outs ? `${d.ins} ch` : `${d.ins} in / ${d.outs} out`}</span>
+                    {:else}
+                      <span class="io">
+                        {ioView(tab.view)
+                          ? `${d.inPorts.length} in / ${d.outPorts.length} out`
+                          : tab.view === "input"
+                            ? d.inPorts.length + " in"
+                            : d.outPorts.length + " out"}
+                      </span>
+                    {/if}
+                  </div>
+                </button>
+              </div>
+            {/each}
+          </div>
+        </div>
+      {/if}
     </section>
 
     <section class="work">
       <aside class="panel side">
-        {#if tab.view === "input"}
+        {#if tab.view === "plugins"}
+          {#each groups as g (g.key)}
+            {@const n = ignoredIn(show, g)}
+            <button
+              class="big layer"
+              class:active={g.key === rackGroup?.key}
+              title={n ? `${n} plugin${n > 1 ? "s" : ""} not delay compensated` : undefined}
+              onclick={() => (tab.rackGroup = g.key)}
+            >
+              {g.label}
+              {#if n}<span class="badge">{n}</span>{/if}
+            </button>
+          {/each}
+        {:else if tab.view === "input"}
           <button class="big" class:active={tab.section === 0} onclick={() => (tab.section = 0)}>Input A</button>
           <button class="big" class:active={tab.section === 1} onclick={() => (tab.section = 1)}>Input B</button>
         {:else if tab.view === "stagebox" && device && panelFor(device.kind)}
@@ -869,7 +948,24 @@
         </div>
       {/snippet}
       <div class="panel gridpanel">
-        {#if patchList && device && tab.view === "stagebox"}
+        {#if tab.view === "plugins"}
+          <div class="listhead">
+            <div class="where">
+              <strong>{rackGroup?.label.replace("\n", " ") ?? "Plugins"}</strong>
+              <span>Plugin rack · latency compensation per plugin</span>
+            </div>
+            <label class="check">
+              <input type="checkbox" bind:checked={tab.rackUsedOnly} />
+              Only strips with plugins
+            </label>
+          </div>
+          <PluginRack
+            {columns}
+            delayComp={show.delayComp}
+            editable={show.canIgnoreLatency && !busy}
+            ontoggle={setIgnoreLatency}
+          />
+        {:else if patchList && device && tab.view === "stagebox"}
           <div class="listhead">
             <div class="where">
               <strong>{deviceNo(device)} {device.name}</strong>
@@ -1292,6 +1388,81 @@
     gap: 10px;
     padding: 12px 8px;
     overflow-y: auto;
+  }
+  .layer {
+    position: relative;
+    flex: none;
+  }
+  .badge {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    box-sizing: border-box;
+    border-radius: 9px;
+    background: #ff8a00;
+    color: #000;
+    font-size: 11px;
+    line-height: 18px;
+    font-style: normal;
+  }
+  .compinfo {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    padding: 10px 16px;
+    min-width: 0;
+  }
+  .compinfo button {
+    flex: none;
+    white-space: nowrap;
+  }
+  .compstate {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 12px;
+    border-left: 4px solid #2bd17e;
+    background: #111;
+    border-radius: 4px;
+  }
+  .compstate.off {
+    border-left-color: #ff5252;
+  }
+  .compstate span,
+  .compcount span {
+    font-size: 11px;
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
+  .compstate strong {
+    font-size: 18px;
+  }
+  .compinfo p {
+    flex: 1;
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-dim);
+  }
+  .compcount {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .compcount strong {
+    font-size: 26px;
+    color: #ff8a00;
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-dim);
+    white-space: nowrap;
   }
   .srcdev {
     flex: none;
