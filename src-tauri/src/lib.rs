@@ -236,12 +236,12 @@ fn modified_times(paths: Vec<String>) -> Vec<Option<u64>> {
         .collect()
 }
 
-/// Save into the opened file (with backup), or into `path` as a patched copy.
+/// Save into the opened file (with a backup first if `backup`), or into `path` as a patched copy.
 #[tauri::command]
-fn save(state: State<AppState>, id: u64, path: Option<String>, force: bool) -> CmdResult<SaveResult> {
+fn save(state: State<AppState>, id: u64, path: Option<String>, force: bool, backup: bool) -> CmdResult<SaveResult> {
     with_show(&state, id, |s| {
         let target = path.map(PathBuf::from).unwrap_or_else(|| s.path.clone());
-        let backup = s.save(&target, force)?;
+        let backup = s.save(&target, force, backup)?;
         Ok(SaveResult { show: view(s)?, backup: backup.map(|b| b.display().to_string()) })
     })
 }

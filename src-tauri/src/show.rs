@@ -4,7 +4,7 @@
 //! channels and busses in the live mixer state, the device names and the preamp settings
 //! (gain, 48V) of the I/O devices in the live state and the "ignore latency" flag of the
 //! plugins (table `plug`, not part of snapshots). Edits are kept in memory (with undo/redo) and written back in one transaction on
-//! save, after a backup of the file was made.
+//! save, after a backup of the file was made (unless turned off).
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -616,16 +616,19 @@ impl Show {
     }
 
     /// Write the patch into `target` (the opened file or a copy of it).
+    /// With `backup`, a copy of the opened file is made first when it is overwritten.
     /// Returns the path of the backup that was made, if any.
-    pub fn save(&mut self, target: &Path, force: bool) -> Result<Option<PathBuf>> {
+    pub fn save(&mut self, target: &Path, force: bool, backup: bool) -> Result<Option<PathBuf>> {
         if wal_in_use(&self.path) && !force {
             return Err("LV1_OPEN".into());
         }
         // canonicalize: on Windows the same file can be spelled with different case or separators
         let same_file = target == self.path.as_path()
             || matches!((fs::canonicalize(target), fs::canonicalize(&self.path)), (Ok(a), Ok(b)) if a == b);
-        let backup = if same_file {
-            Some(backup(&self.path)?)
+        let backup = if same_file && backup {
+            Some(make_backup(&self.path)?)
+        } else if same_file {
+            None
         } else {
             fs::copy(&self.path, target).map_err(err)?;
             None
@@ -809,7 +812,7 @@ pub fn wal_in_use(path: &Path) -> bool {
     fs::metadata(wal_path(path)).map(|m| m.len() > 0).unwrap_or(false)
 }
 
-fn backup(path: &Path) -> Result<PathBuf> {
+fn make_backup(path: &Path) -> Result<PathBuf> {
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
     let base = format!("{}.bak-{}", path.display(), stamp);
     let mut dst = PathBuf::from(&base);
@@ -1083,7 +1086,7 @@ mod tests {
         assert!(!show.stamp.changed(&path));
         // own saves are not reported
         show.apply(&[PatchOp { dst: Dst { cluster: INPUT, index: 1, section: 0, channel: 0 }, src: None }]);
-        show.save(&path, false).unwrap();
+        show.save(&path, false, true).unwrap();
         assert!(!show.stamp.changed(&path));
         // another program writing into the file is
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -1108,7 +1111,7 @@ mod tests {
         assert!(!show.dirty());
         show.redo();
 
-        let backup = show.save(&path, false).unwrap().unwrap();
+        let backup = show.save(&path, false, true).unwrap().unwrap();
         assert!(backup.exists());
         let reread = Show::open(&path).unwrap();
         let r = reread.edits.routes.iter().find(|r| r.dst == dst).unwrap();
@@ -1144,7 +1147,7 @@ mod tests {
         assert!(show.set_tap(INPUT, 0, 7).is_err());
         assert!(show.set_tap(HW_IN, 0, TAP_PRE).is_err());
 
-        show.save(&path, false).unwrap();
+        show.save(&path, false, true).unwrap();
         let reread = Show::open(&path).unwrap();
         assert_eq!(src(&reread, INPUT, 0).tap, Some(TAP_PSP));
         assert_eq!(src(&reread, INPUT, 1).tap, Some(TAP_PST));
@@ -1176,7 +1179,7 @@ mod tests {
         assert_eq!(dev(&show, "Record DAW").ins, 64);
         show.redo();
 
-        show.save(&path, false).unwrap();
+        show.save(&path, false, true).unwrap();
         let reread = Show::open(&path).unwrap();
         assert_eq!(dev(&reread, "Record DAW").outs, 32);
         assert!(!reread.dirty());
@@ -1222,7 +1225,7 @@ mod tests {
         let db = Connection::open(&path).unwrap();
         let chunks: i64 = db.query_row("SELECT count(*) FROM iom_chunks", [], |r| r.get(0)).unwrap();
         drop(db);
-        show.save(&path, false).unwrap();
+        show.save(&path, false, true).unwrap();
         let reread = Show::open(&path).unwrap();
         assert!(!reread.dirty());
         let p = &dev(&reread, "Stage IOS-XL").preamps;
@@ -1267,7 +1270,7 @@ mod tests {
         show.redo();
         show.redo();
 
-        show.save(&path, false).unwrap();
+        show.save(&path, false, true).unwrap();
         let reread = Show::open(&path).unwrap();
         assert!(!reread.dirty());
         assert_eq!(input(&reread, 0).name, "Bass Drum");
@@ -1303,7 +1306,7 @@ mod tests {
         show.redo();
         show.set_ignore_latency(&[d5], false).unwrap();
 
-        show.save(&path, false).unwrap();
+        show.save(&path, false, true).unwrap();
         let reread = Show::open(&path).unwrap();
         assert!(!reread.dirty());
         let flag = |id: i64| reread.view().plugins.iter().find(|p| p.id == id).unwrap().ignore_latency;

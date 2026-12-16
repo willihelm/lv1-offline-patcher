@@ -18,6 +18,7 @@
   import UpdateDialog from "./lib/UpdateDialog.svelte";
   import { firstSighting } from "./lib/changelog";
   import * as recent from "./lib/recent";
+  import * as settings from "./lib/settings";
   import {
     clearRowsOps,
     deviceGrid,
@@ -283,7 +284,7 @@
     await run(t, async () => {
       let res;
       try {
-        res = await api.save(id, target, false);
+        res = await api.save(id, target, false, settings.backupOnSave());
       } catch (e) {
         if (e !== "LV1_OPEN") throw e;
         const ok = await ask(
@@ -291,7 +292,7 @@
           { title: "LV1 is running", kind: "warning" },
         );
         if (!ok) return;
-        res = await api.save(id, target, true);
+        res = await api.save(id, target, true, settings.backupOnSave());
       }
       t.message = res.backup ? `Saved. Backup: ${res.backup}` : `Saved ${target ?? t.show!.path}`;
       return res.show;
@@ -393,6 +394,8 @@
     }
   }
 
+  let backupOnSave = $state(settings.backupOnSave());
+
   const isShowfile = (p: string) => /\.emo$/i.test(p);
 
   onMount(() => {
@@ -416,7 +419,11 @@
         if (t) activeKey = t.key;
       }),
       win.listen<api.Session>("session-added", (e) => addSession(e.payload)),
-      win.onFocusChanged(({ payload }) => payload && checkFiles()),
+      win.onFocusChanged(({ payload }) => {
+        if (!payload) return;
+        backupOnSave = settings.backupOnSave(); // may have been changed in another window
+        checkFiles();
+      }),
       win.onCloseRequested(async (e) => {
         const dirty = tabs.filter((t) => t.show?.dirty);
         if (!dirty.length) return;
@@ -1047,7 +1054,16 @@
         </div>
         <ul class="notes">
           <li>Close the show in LV1 before saving.</li>
-          <li>A backup (<code>.bak-&lt;timestamp&gt;</code>) is written before every save.</li>
+          <li>
+            <label class="setting">
+              <input
+                type="checkbox"
+                bind:checked={backupOnSave}
+                onchange={() => settings.setBackupOnSave(backupOnSave)}
+              />
+              Write a backup (<code>.bak-&lt;timestamp&gt;</code>) before every save
+            </label>
+          </li>
         </ul>
       </div>
       <div class="panel recent">
@@ -1611,6 +1627,15 @@
     font-size: 12px;
     line-height: 1.7;
     color: var(--text-dim);
+  }
+  .setting {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+  .setting input {
+    margin: 0;
   }
   .recent {
     display: flex;

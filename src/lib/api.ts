@@ -36,8 +36,9 @@ export const setPreamp = (id: number, idx: number, channel: number, gain: number
 /** exclude plugins from (`ignore`) or include them in the plugin delay compensation */
 export const setIgnoreLatency = (id: number, plugs: number[], ignore: boolean) =>
   call<ShowState>("set_ignore_latency", { id, plugs, ignore });
-export const save = (id: number, path: string | null, force: boolean) =>
-  call<{ show: ShowState; backup: string | null }>("save", { id, path, force });
+/** `backup`: copy the opened file to `<file>.bak-<timestamp>` before overwriting it */
+export const save = (id: number, path: string | null, force: boolean, backup: boolean) =>
+  call<{ show: ShowState; backup: string | null }>("save", { id, path, force, backup });
 export const exportText = (path: string, contents: string) => call<void>("export_text", { path, contents });
 /** modification time (ms since the epoch) per path, null if the file can't be read */
 export const modifiedTimes = (paths: string[]) => call<(number | null)[]>("modified_times", { paths });

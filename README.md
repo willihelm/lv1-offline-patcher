@@ -71,7 +71,7 @@ interfaces from Waves' compatibility chart (DiGiGrid, IONIC, StageGrid, MADI/Dan
 A mono channel with a mono-to-stereo plugin (plugin code ending in `X`, e.g. RVerb) has a stereo direct out unless its
 source is INP.
 All file access happens in the Rust backend (`src-tauri/src/show.rs`). Edits stay in memory until
-you save. **Save** first writes a `<file>.bak-<timestamp>` backup, then applies the changes in one transaction and checkpoints the
+you save. **Save** first writes a `<file>.bak-<timestamp>` backup (can be turned off on the start screen), then applies the changes in one transaction and checkpoints the
 WAL into the `.emo`. **Close the show in LV1 before saving**: a non-empty `-wal` file means it is
 still open, and the app asks before writing anyway.
 
@@ -121,4 +121,4 @@ few named channels and patches.
 ## License
 
 [MIT](LICENSE). Not affiliated with or endorsed by Waves Audio. The app writes to your showfiles; it makes a
-backup before every save, but keep your own copy of anything that matters.
+backup before every save (unless you turn that off), but keep your own copy of anything that matters.
