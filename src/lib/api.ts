@@ -46,6 +46,8 @@ export const modifiedTimes = (paths: string[]) => call<(number | null)[]>("modif
 export const fileStatus = () => call<{ id: number; changed: boolean; lv1Open: boolean }[]>("file_status");
 /** read the file again, dropping unsaved edits */
 export const reload = (id: number) => call<ShowState>("reload", { id });
+/** read the file again only if there are no unsaved edits; null if there are */
+export const reloadIfClean = (id: number) => call<ShowState | null>("reload_if_clean", { id });
 /** stop reporting the current change of the file */
 export const ignoreChange = (id: number) => call<void>("ignore_change", { id });
 /** open the showfile in LV1 (macOS) */

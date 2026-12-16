@@ -348,8 +348,32 @@
     for (const f of list) {
       const t = tabs.find((t) => t.id === f.id);
       if (!t?.show) continue;
-      t.changed = f.changed;
       t.show.lv1Open = f.lv1Open;
+      // without unsaved edits a change on disk (e.g. LV1 saving) is followed live
+      if (f.changed && !t.show.dirty) autoReload(t, f.id);
+      else t.changed = f.changed;
+    }
+  }
+
+  /** sessions being reloaded by `autoReload`, so a slow read isn't started twice */
+  const reloading = new Set<number>();
+
+  /** read a changed file again, unless edits were made meanwhile (then it is reported instead) */
+  async function autoReload(t: Tab, id: number) {
+    if (reloading.has(id)) return;
+    reloading.add(id);
+    try {
+      const s = await api.reloadIfClean(id);
+      if (t.id !== id) return; // tab closed or moved meanwhile
+      if (s) {
+        t.show = s;
+        t.changed = false;
+        t.message = `Reloaded at ${new Date().toLocaleTimeString()}: the file changed on disk`;
+      } else t.changed = true;
+    } catch {
+      // the file may be mid-write; its stamp is unchanged, so the next poll tries again
+    } finally {
+      reloading.delete(id);
     }
   }
 

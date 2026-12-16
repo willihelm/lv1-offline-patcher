@@ -279,6 +279,19 @@ fn reload(state: State<AppState>, id: u64) -> CmdResult<serde_json::Value> {
     })
 }
 
+/// Read the file again unless there are unsaved edits; `None` leaves the session untouched.
+/// Checked under the session lock, so an edit arriving meanwhile is never dropped.
+#[tauri::command]
+fn reload_if_clean(state: State<AppState>, id: u64) -> CmdResult<Option<serde_json::Value>> {
+    with_show(&state, id, |s| {
+        if s.dirty() {
+            return Ok(None);
+        }
+        *s = Show::open(&s.path.clone())?;
+        view(s).map(Some)
+    })
+}
+
 /// Keep the session as it is although its file changed: only later changes are reported.
 #[tauri::command]
 fn ignore_change(state: State<AppState>, id: u64) -> CmdResult<()> {
@@ -459,6 +472,7 @@ pub fn run() {
             modified_times,
             file_status,
             reload,
+            reload_if_clean,
             ignore_change,
             open_in_lv1,
             print_landscape,
