@@ -50,8 +50,13 @@ The device menu (toolbar button or right-click on a device) has the workflow too
 
 Click a cell to patch or unpatch, drag diagonally for a range. Double-click a name to rename it. Drag a
 gain knob or type a value (gain can be edited on IOS-XL, IOX, IONIC 16/24 and LV1 Classic). Several
-showfiles open in tabs and windows. Undo, redo and save use the usual shortcuts; nothing is written until
+showfiles open in tabs and windows; the start screen lists recent ones with their modification date. Undo, redo and save use the usual shortcuts; nothing is written until
 you save.
+
+**Working alongside LV1:** **Open in LV1** in the toolbar opens the showfile in LV1 (macOS), saving
+pending changes first. The toolbar warns while LV1 has the file open. When the file changes on disk
+(LV1 saved it), a tab without unsaved changes reloads by itself, so changes made in LV1 show up live;
+a tab with unsaved changes offers **Reload** (discarding them) or **Ignore** instead.
 
 ## How it works
 
