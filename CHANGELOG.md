@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.0](https://github.com/willihelm/lv1-offline-patcher/compare/v0.4.1...v0.5.0) (2026-12-17)
+
+
+### Features
+
+* allow turning off the backup before every save ([#10](https://github.com/willihelm/lv1-offline-patcher/issues/10)) ([2ec634d](https://github.com/willihelm/lv1-offline-patcher/commit/2ec634d538a4b1e0b3ed99f09a8d74b6e0117869))
+* reload showfiles changed on disk automatically when there are no unsaved edits ([1bac499](https://github.com/willihelm/lv1-offline-patcher/commit/1bac4990d7e50f23916992b44d1863f9ed88036d))
+* show and switch the delay compensation per plugin ([#8](https://github.com/willihelm/lv1-offline-patcher/issues/8)) ([293e77e](https://github.com/willihelm/lv1-offline-patcher/commit/293e77ee3733ce76fbf587c2817eda9660b68a46))
+
 ## [0.4.1](https://github.com/willihelm/lv1-offline-patcher/compare/v0.4.0...v0.4.1) (2026-12-11)
 
 
